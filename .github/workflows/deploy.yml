@@ -51,6 +51,12 @@ jobs:
           docker build -t "${IMAGE_URI}:latest" .
           docker push "${IMAGE_URI}:latest"
 
+      - name: Build and push Gremlin Server image
+        run: |
+          IMAGE_URI="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/flask-tree-gremlin"
+          docker build -t "${IMAGE_URI}:latest" gremlin
+          docker push "${IMAGE_URI}:latest"
+
       - name: Force new deployment
         run: |
           aws ecs update-service \

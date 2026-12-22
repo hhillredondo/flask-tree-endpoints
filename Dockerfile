@@ -26,4 +26,5 @@ EXPOSE 5000
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -f http://localhost:5000/ || exit 1
 
 # Matches the command in the ECS task definition; makes `docker run` work directly.
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "app:app"]
+# One worker on purpose: the graph's S3 save state is per process (graph_store/persistence.py).
+CMD ["gunicorn", "--workers", "1", "--bind", "0.0.0.0:5000", "app:app"]

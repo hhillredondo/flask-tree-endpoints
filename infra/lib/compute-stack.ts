@@ -6,8 +6,8 @@ import * as ecr from 'aws-cdk-lib/aws-ecr';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
-import * as neptune from 'aws-cdk-lib/aws-neptune';
 import * as route53 from 'aws-cdk-lib/aws-route53';
+import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 
 export interface TreesComputeStackProps extends cdk.StackProps {
@@ -15,10 +15,10 @@ export interface TreesComputeStackProps extends cdk.StackProps {
   publicSubnets: ec2.CfnSubnet[];
   privateSubnets: ec2.CfnSubnet[];
   taskSg: ec2.CfnSecurityGroup;
-  clusterDev: neptune.CfnDBCluster;
-  clusterProd: neptune.CfnDBCluster;
   hostedZone: route53.CfnHostedZone;
   ecrRepository: ecr.CfnRepository;
+  gremlinEcrRepository: ecr.CfnRepository;
+  graphSnapshotBucket: s3.CfnBucket;
   certApiProdArn: string;
   certApiDevArn: string;
   webAclArn: string;
@@ -160,20 +160,22 @@ export class TreesComputeStack extends cdk.Stack {
           },
         },
         {
-          policyName: 'neptune-db-connect',
+          // GetObject is also required for conditional (If-Match) writes.
+          policyName: 'graph-snapshots-S3',
           policyDocument: {
             Version: '2012-10-17',
-            Statement: [{
-              Effect: 'Allow',
-              Action: [
-                'neptune-db:connect',
-                'neptune-db:GetEngineStatus',
-                'neptune-db:ReadDataViaQuery',
-                'neptune-db:WriteDataViaQuery',
-                'neptune-db:DeleteDataViaQuery',
-              ],
-              Resource: `arn:aws:neptune-db:${this.region}:${this.account}:cluster-*/*`,
-            }],
+            Statement: [
+              {
+                Effect: 'Allow',
+                Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject'],
+                Resource: `${props.graphSnapshotBucket.attrArn}/*`,
+              },
+              {
+                Effect: 'Allow',
+                Action: 's3:ListBucket',
+                Resource: props.graphSnapshotBucket.attrArn,
+              },
+            ],
           },
         },
         {
@@ -268,11 +270,12 @@ export class TreesComputeStack extends cdk.Stack {
       { name: 'AWS_REGION', value: this.region },
       { name: 'FLASK_ENV', value: env },
       { name: 'ROLE_CACHE_TTL_SECONDS', value: '30' },
+      { name: 'GREMLIN_ENDPOINT', value: '127.0.0.1' },
       { name: 'GREMLIN_PORT', value: '8182' },
+      { name: 'GRAPH_SNAPSHOT_BUCKET', value: props.graphSnapshotBucket.ref },
+      { name: 'GRAPH_SNAPSHOT_PREFIX', value: env === 'development' ? 'dev/' : 'prod/' },
       { name: 'FLASK_DEBUG', value: env === 'development' ? 'True' : 'False' },
-      { name: 'GREMLIN_SSL', value: 'true' },
       { name: 'LOG_LEVEL', value: env === 'development' ? 'INFO' : 'WARNING' },
-      { name: 'GREMLIN_IAM_AUTH', value: 'true' },
       { name: 'CORS_ORIGINS', value: env === 'development'
         ? 'http://localhost:5173,http://localhost:5174,https://master.d32mgf3rp8n1oh.amplifyapp.com'
         : 'http://localhost:5173,http://localhost:5174,https://master.d32mgf3rp8n1oh.amplifyapp.com,https://trees-lab.com,https://www.trees-lab.com' },
@@ -280,80 +283,104 @@ export class TreesComputeStack extends cdk.Stack {
       { name: 'ENFORCE_LIMITS', value: 'true' },
     ];
 
+    // Three containers sharing localhost: the in-memory graph, a one-shot restore of the
+    // graph from S3, then the API. The API starts only after the restore succeeds.
+    const containerDefinitions = (
+      env: 'development' | 'production',
+      logGroup: logs.CfnLogGroup,
+      secrets: ecs.CfnTaskDefinition.SecretProperty[],
+    ): ecs.CfnTaskDefinition.ContainerDefinitionProperty[] => {
+      const appImage = `${ecrRepository.attrRepositoryUri}:latest`;
+      const logConfig = (streamPrefix: string) => ({
+        logDriver: 'awslogs',
+        options: {
+          'awslogs-group': logGroup.ref,
+          'awslogs-region': this.region,
+          'awslogs-stream-prefix': streamPrefix,
+          'awslogs-create-group': 'true',
+        },
+      });
+      return [
+        {
+          name: 'gremlin',
+          image: `${props.gremlinEcrRepository.attrRepositoryUri}:latest`,
+          essential: true,
+          cpu: 0,
+          environment: [{ name: 'JAVA_OPTIONS', value: '-Xms256m -Xmx768m' }],
+          healthCheck: {
+            command: ['CMD-SHELL', 'nc -z 127.0.0.1 8182 || exit 1'],
+            interval: 10, timeout: 5, retries: 3, startPeriod: 120,
+          },
+          logConfiguration: logConfig('gremlin'),
+        },
+        {
+          name: 'graph-restore',
+          image: appImage,
+          essential: false,
+          cpu: 0,
+          command: ['python', '-m', 'graph_store.restore'],
+          dependsOn: [{ containerName: 'gremlin', condition: 'HEALTHY' }],
+          environment: sharedContainerEnv(env),
+          logConfiguration: logConfig('graph-restore'),
+        },
+        {
+          name: 'trees-api',
+          image: appImage,
+          essential: true,
+          cpu: 0,
+          portMappings: [{ name: 'trees-api-5000-tcp', containerPort: 5000, hostPort: 5000, protocol: 'tcp', appProtocol: 'http' }],
+          command: ['gunicorn', '--workers', '1', '--bind', '0.0.0.0:5000', 'app:app'],
+          dependsOn: [{ containerName: 'graph-restore', condition: 'SUCCESS' }],
+          // Also how a failed S3 save gets the task replaced: the API then answers 503 everywhere.
+          healthCheck: {
+            command: ['CMD-SHELL', 'curl -f http://localhost:5000/ || exit 1'],
+            interval: 15, timeout: 5, retries: 3, startPeriod: 30,
+          },
+          logConfiguration: logConfig('ecs'),
+          environment: sharedContainerEnv(env),
+          secrets,
+        },
+      ];
+    };
+
     const taskDefDev = new ecs.CfnTaskDefinition(this, 'EcsTaskDefDev', {
       family: 'trees-api-task-dev',
       requiresCompatibilities: ['FARGATE'],
       networkMode: 'awsvpc',
-      cpu: '256',
-      memory: '1024',
+      // 0.5 vCPU: halves JVM start and graph restore time versus 0.25 (measured at 100k vertices).
+      cpu: '512',
+      memory: '2048',
       runtimePlatform: { operatingSystemFamily: 'LINUX', cpuArchitecture: 'X86_64' },
       taskRoleArn: taskRole.attrArn,
       executionRoleArn: taskExecutionRole.attrArn,
-      containerDefinitions: [{
-        name: 'trees-api',
-        image: `${ecrRepository.attrRepositoryUri}:latest`,
-        essential: true,
-        cpu: 0,
-        portMappings: [{ name: 'trees-api-5000-tcp', containerPort: 5000, hostPort: 5000, protocol: 'tcp', appProtocol: 'http' }],
-        command: ['gunicorn', '--bind', '0.0.0.0:5000', 'app:app'],
-        logConfiguration: {
-          logDriver: 'awslogs',
-          options: {
-            'awslogs-group': logGroupDev.ref,
-            'awslogs-region': this.region,
-            'awslogs-stream-prefix': 'ecs',
-            'awslogs-create-group': 'true',
-          },
-        },
-        environment: sharedContainerEnv('development'),
-        secrets: [
-          { name: 'ACL_TABLE_NAME', valueFrom: '/amplify/sandbox/sandbox/TreeAclTableName' },
-          { name: 'AMPLIFY_USER_POOL_ID', valueFrom: '/amplify/sandbox/sandbox/UserPoolId' },
-          { name: 'AMPLIFY_USER_POOL_CLIENT_ID', valueFrom: '/amplify/sandbox/sandbox/UserPoolClientId' },
-          { name: 'GREMLIN_ENDPOINT', valueFrom: '/trees/api/GREMLIN_ENDPOINT_DEV' },
-          { name: 'LOCK_TABLE_NAME', valueFrom: '/amplify/sandbox/sandbox/TreeEditorLocksTableName' },
-          { name: 'S3_MEDIA_BUCKET', valueFrom: '/amplify/sandbox/sandbox/MediaBucketName' },
-          { name: 'TREE_TABLE_NAME', valueFrom: '/amplify/sandbox/sandbox/TreeTableName' },
-        ],
-      }],
+      containerDefinitions: containerDefinitions('development', logGroupDev, [
+        { name: 'ACL_TABLE_NAME', valueFrom: '/amplify/sandbox/sandbox/TreeAclTableName' },
+        { name: 'AMPLIFY_USER_POOL_ID', valueFrom: '/amplify/sandbox/sandbox/UserPoolId' },
+        { name: 'AMPLIFY_USER_POOL_CLIENT_ID', valueFrom: '/amplify/sandbox/sandbox/UserPoolClientId' },
+        { name: 'LOCK_TABLE_NAME', valueFrom: '/amplify/sandbox/sandbox/TreeEditorLocksTableName' },
+        { name: 'S3_MEDIA_BUCKET', valueFrom: '/amplify/sandbox/sandbox/MediaBucketName' },
+        { name: 'TREE_TABLE_NAME', valueFrom: '/amplify/sandbox/sandbox/TreeTableName' },
+      ]),
     });
 
     const taskDefProd = new ecs.CfnTaskDefinition(this, 'EcsTaskDefProd', {
       family: 'trees-api-task-prod',
       requiresCompatibilities: ['FARGATE'],
       networkMode: 'awsvpc',
-      cpu: '256',
-      memory: '1024',
+      // 0.5 vCPU: halves JVM start and graph restore time versus 0.25 (measured at 100k vertices).
+      cpu: '512',
+      memory: '2048',
       runtimePlatform: { operatingSystemFamily: 'LINUX', cpuArchitecture: 'X86_64' },
       taskRoleArn: taskRole.attrArn,
       executionRoleArn: taskExecutionRole.attrArn,
-      containerDefinitions: [{
-        name: 'trees-api',
-        image: `${ecrRepository.attrRepositoryUri}:latest`,
-        essential: true,
-        cpu: 0,
-        portMappings: [{ name: 'trees-api-5000-tcp', containerPort: 5000, hostPort: 5000, protocol: 'tcp', appProtocol: 'http' }],
-        command: ['gunicorn', '--bind', '0.0.0.0:5000', 'app:app'],
-        logConfiguration: {
-          logDriver: 'awslogs',
-          options: {
-            'awslogs-group': logGroupProd.ref,
-            'awslogs-region': this.region,
-            'awslogs-stream-prefix': 'ecs',
-            'awslogs-create-group': 'true',
-          },
-        },
-        environment: sharedContainerEnv('production'),
-        secrets: [
-          { name: 'ACL_TABLE_NAME', valueFrom: '/amplify/d32mgf3rp8n1oh/master/TreeAclTableName' },
-          { name: 'AMPLIFY_USER_POOL_ID', valueFrom: '/amplify/d32mgf3rp8n1oh/master/UserPoolId' },
-          { name: 'AMPLIFY_USER_POOL_CLIENT_ID', valueFrom: '/amplify/d32mgf3rp8n1oh/master/UserPoolClientId' },
-          { name: 'GREMLIN_ENDPOINT', valueFrom: '/trees/api/GREMLIN_ENDPOINT_PROD' },
-          { name: 'LOCK_TABLE_NAME', valueFrom: '/amplify/d32mgf3rp8n1oh/master/TreeEditorLocksTableName' },
-          { name: 'S3_MEDIA_BUCKET', valueFrom: '/amplify/d32mgf3rp8n1oh/master/MediaBucketName' },
-          { name: 'TREE_TABLE_NAME', valueFrom: '/amplify/d32mgf3rp8n1oh/master/TreeTableName' },
-        ],
-      }],
+      containerDefinitions: containerDefinitions('production', logGroupProd, [
+        { name: 'ACL_TABLE_NAME', valueFrom: '/amplify/d32mgf3rp8n1oh/master/TreeAclTableName' },
+        { name: 'AMPLIFY_USER_POOL_ID', valueFrom: '/amplify/d32mgf3rp8n1oh/master/UserPoolId' },
+        { name: 'AMPLIFY_USER_POOL_CLIENT_ID', valueFrom: '/amplify/d32mgf3rp8n1oh/master/UserPoolClientId' },
+        { name: 'LOCK_TABLE_NAME', valueFrom: '/amplify/d32mgf3rp8n1oh/master/TreeEditorLocksTableName' },
+        { name: 'S3_MEDIA_BUCKET', valueFrom: '/amplify/d32mgf3rp8n1oh/master/MediaBucketName' },
+        { name: 'TREE_TABLE_NAME', valueFrom: '/amplify/d32mgf3rp8n1oh/master/TreeTableName' },
+      ]),
     });
 
     const sharedServiceProps: Partial<ecs.CfnServiceProps> = {
@@ -365,7 +392,8 @@ export class TreesComputeStack extends cdk.Stack {
       deploymentConfiguration: {
         strategy: 'ROLLING',
         bakeTimeInMinutes: 0,
-        maximumPercent: 200,
+        // Never two tasks at once: each holds its own copy of the graph.
+        maximumPercent: 100,
         minimumHealthyPercent: 0,
         deploymentCircuitBreaker: { enable: false, rollback: false },
       },

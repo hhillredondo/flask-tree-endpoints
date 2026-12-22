@@ -3,6 +3,7 @@ import os
 import uuid
 
 from flask import current_app, jsonify
+from gremlin_python.process.traversal import Cardinality
 from PIL import Image
 
 from auth.user_tier import is_limit_exempt
@@ -228,7 +229,7 @@ def upload_member_pic(g, request):
         upload_bytes(bucket, key, file_bytes, content_type="image/png")
 
         s3_url = build_s3_url(bucket, key)
-        g.V(member_id).property("pic", s3_url).next()
+        g.V(member_id).property(Cardinality.single, "pic", s3_url).next()
 
         response = {"pic": s3_url}
         if base_url:
@@ -309,7 +310,7 @@ def upload_member_photos(g, request):
             return jsonify({"error": error_message}), 400
 
         photos_path = f"s3://{bucket}/{photos_prefix}"
-        g.V(member_id).property("photos", photos_path).next()
+        g.V(member_id).property(Cardinality.single, "photos", photos_path).next()
 
         return jsonify({"photos": photos_path, "uploaded": uploaded_urls, "uploaded_keys": uploaded_keys}), 200
     except Exception as exc:
@@ -492,7 +493,7 @@ def upload_member_documents(g, request):
                 )
 
         documents_path = f"s3://{bucket}/{docs_prefix}"
-        g.V(member_id).property("documents", documents_path).next()
+        g.V(member_id).property(Cardinality.single, "documents", documents_path).next()
 
         return jsonify({
             "documents": documents_path,
