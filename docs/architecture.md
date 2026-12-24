@@ -21,7 +21,8 @@ flowchart LR
     Cognito[(Cognito)]
     AppSync[(AppSync / Amplify Data)]
     DynamoTrees[(DynamoDB Trees)]
-    Neptune[(Neptune / Gremlin)]
+    Graph[(Gremlin Server sidecar\nin-memory, same task)]
+    Snapshots[(S3 graph snapshots)]
     DynamoAcl[(DynamoDB TreeAcl)]
     DynamoLock[(DynamoDB TreeEditorLocks)]
     S3[(S3 Media Bucket)]
@@ -34,7 +35,8 @@ flowchart LR
     CF -->|HTTP| ALB
     ALB --> ECS
     ECS --> Cognito
-    ECS --> Neptune
+    ECS --> Graph
+    ECS --> Snapshots
     ECS --> DynamoAcl
     ECS --> DynamoLock
     ECS --> S3
@@ -60,7 +62,8 @@ flowchart LR
     Cognito[(Cognito)]
     AppSync[(AppSync / Amplify Data)]
     DynamoTrees[(DynamoDB Trees)]
-    Neptune[(Neptune / Gremlin)]
+    Graph[(Gremlin Server sidecar\nin-memory, same task)]
+    Snapshots[(S3 graph snapshots)]
     DynamoAcl[(DynamoDB TreeAcl)]
     DynamoLock[(DynamoDB TreeEditorLocks)]
     S3[(S3 Media Bucket - dev)]
@@ -71,7 +74,8 @@ flowchart LR
     AppSync --> DynamoTrees
     Browser -->|HTTP + JWT| ECS_Dev
     ECS_Dev --> Cognito
-    ECS_Dev --> Neptune
+    ECS_Dev --> Graph
+    ECS_Dev --> Snapshots
     ECS_Dev --> DynamoAcl
     ECS_Dev --> DynamoLock
     ECS_Dev --> S3
@@ -135,6 +139,27 @@ erDiagram
         string key
     }
 ```
+
+---
+
+### Graph Storage
+
+The graph lives in memory in a Gremlin Server (TinkerGraph) container that runs
+next to the API in the same ECS task, reachable only on `127.0.0.1:8182`. Its only
+durable copy is in S3: one JSON object per tree at
+`s3://trees-graph-snapshots-<account>/<env>/trees/<partition_key>.json`.
+
+- **Writes:** after a graph-writing route succeeds, the API exports the trees it
+  changed and uploads them before responding (`graph_store/persistence.py`). An
+  acknowledged write is therefore always in S3.
+- **Conflicts:** uploads are conditional on the last ETag the process saw, so a
+  second writer fails instead of overwriting. One task, one gunicorn worker.
+- **Failed save:** the API answers 503 on every route, the container health check
+  fails, and ECS replaces the task.
+- **Startup:** the task starts `gremlin`, then `graph-restore` loads every tree
+  from S3 (`python -m graph_store.restore`), then the API. Deploys and the
+  morning schedule therefore have a few minutes of downtime.
+- **History:** the bucket is versioned; old versions are kept for 7 days.
 
 ---
 

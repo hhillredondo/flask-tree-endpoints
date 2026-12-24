@@ -2,6 +2,7 @@ from flask import current_app, jsonify
 
 from auth.cognito import delete_user_by_sub
 from auth.utils import get_current_user_id
+from graph_store.persistence import mark_dirty
 from partition.manager import partition_manager
 from partition.query_helper import PartitionedQueryHelper
 from roles.acl_store import ROLE_OWNER, acl_store
@@ -36,6 +37,7 @@ def delete_account(g):
                 delete_prefix(bucket, f"{prefix_root}/{partition_key}/")
 
             PartitionedQueryHelper.delete_partition(g, partition_key=partition_key)
+            mark_dirty(partition_key)
 
         # Remove any remaining roles for this user in other trees
         for entry in roles:

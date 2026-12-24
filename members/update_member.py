@@ -1,4 +1,5 @@
 from flask import jsonify
+from gremlin_python.process.traversal import Cardinality
 
 import validation.dataTypes as vdt
 from partition.middleware import get_current_partition
@@ -57,23 +58,23 @@ def update_member_query(g, data):
 
         traversal = g.V(member_id)
         if name:
-            traversal.property("name", name)
+            traversal.property(Cardinality.single, "name", name)
         if surname:
-            traversal.property("surname", surname)
+            traversal.property(Cardinality.single, "surname", surname)
         if description:
-            traversal.property("description", description)
+            traversal.property(Cardinality.single, "description", description)
         if pic:
-            traversal.property("pic", pic)
+            traversal.property(Cardinality.single, "pic", pic)
         if photos:
-            traversal.property("photos", photos)
+            traversal.property(Cardinality.single, "photos", photos)
         if "profession" in data:
-            traversal.property("profession", profession or "")
+            traversal.property(Cardinality.single, "profession", profession or "")
         if "birth_location" in data:
-            traversal.property("birth_location", birth_location or "")
+            traversal.property(Cardinality.single, "birth_location", birth_location or "")
         if "death_location" in data:
-            traversal.property("death_location", death_location or "")
+            traversal.property(Cardinality.single, "death_location", death_location or "")
         if "height" in data:
-            traversal.property("height", str(height) if height is not None else "")
+            traversal.property(Cardinality.single, "height", str(height) if height is not None else "")
 
         updated_member = traversal.next()
 

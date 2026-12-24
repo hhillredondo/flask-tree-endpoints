@@ -3,6 +3,13 @@
 ### Health
 - `GET /` returns `{"status": "healthy"}` when Gremlin is reachable, and
   `{"status": "unhealthy"}` with a 503 when it is not. Nothing else is in the body.
+  It also returns 503 after a failed save to S3, until the task is replaced.
+
+### Persistence
+- After a write (e.g. `POST /child`), the tree's object in
+  `s3://trees-graph-snapshots-<account>/<env>/trees/` has a new version.
+- Stop the task (`aws ecs stop-task`); the replacement task's `graph-restore`
+  log shows the tree count, and `GET /members` returns the same members.
 
 ### Auth
 - `GET /auth/me` without token → `401`.
