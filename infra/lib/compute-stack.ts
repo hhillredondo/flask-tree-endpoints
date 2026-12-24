@@ -395,7 +395,8 @@ export class TreesComputeStack extends cdk.Stack {
         // Never two tasks at once: each holds its own copy of the graph.
         maximumPercent: 100,
         minimumHealthyPercent: 0,
-        deploymentCircuitBreaker: { enable: false, rollback: false },
+        // Fail a broken deploy within minutes (not CloudFormation's ~3 h wait) and roll back.
+        deploymentCircuitBreaker: { enable: true, rollback: true },
       },
     };
 
