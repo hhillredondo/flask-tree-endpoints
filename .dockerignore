@@ -18,6 +18,7 @@ venv/
 htmlcov/
 
 infra/
+gremlin/
 docs/
 tests/
 test_*.py

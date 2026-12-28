@@ -8,7 +8,6 @@ export class TreesNetworkingStack extends cdk.Stack {
   public readonly privateSubnetA: ec2.CfnSubnet;
   public readonly privateSubnetB: ec2.CfnSubnet;
   public readonly taskSg: ec2.CfnSecurityGroup;
-  public readonly neptuneSg: ec2.CfnSecurityGroup;
 
   public constructor(scope: cdk.App, id: string, props: cdk.StackProps = {}) {
     super(scope, id, props);
@@ -125,37 +124,6 @@ export class TreesNetworkingStack extends cdk.Stack {
         },
       ],
       tags: [{ key: 'Name', value: 'trees-task-sg' }],
-    });
-
-    this.neptuneSg = new ec2.CfnSecurityGroup(this, 'NeptuneSg', {
-      groupName: 'neptune-sg',
-      groupDescription: 'security group for trees project neptune db',
-      vpcId: this.vpc.ref,
-      securityGroupEgress: [
-        {
-          ipProtocol: '-1',
-          fromPort: -1,
-          toPort: -1,
-          cidrIp: '0.0.0.0/0',
-        },
-      ],
-      tags: [{ key: 'Name', value: 'trees-neptune-sg' }],
-    });
-
-    new ec2.CfnSecurityGroupIngress(this, 'NeptuneIngressFromTaskSg', {
-      groupId: this.neptuneSg.ref,
-      ipProtocol: 'tcp',
-      fromPort: 8182,
-      toPort: 8182,
-      sourceSecurityGroupId: this.taskSg.ref,
-    });
-
-    new ec2.CfnSecurityGroupEgress(this, 'TaskSgEgressToNeptune', {
-      groupId: this.taskSg.ref,
-      ipProtocol: 'tcp',
-      fromPort: 8182,
-      toPort: 8182,
-      destinationSecurityGroupId: this.neptuneSg.ref,
     });
   }
 }

@@ -30,10 +30,9 @@ class Config:
     # Amplify Tree metadata table (DynamoDB managed by Amplify AppSync)
     TREE_TABLE_NAME = os.getenv('TREE_TABLE_NAME', 'Tree')
     
-    # Gremlin/Neptune settings
+    # Gremlin Server sidecar
     GREMLIN_ENDPOINT = os.getenv('GREMLIN_ENDPOINT', 'localhost')
     GREMLIN_PORT = int(os.getenv('GREMLIN_PORT', '8182'))
-    GREMLIN_SSL = os.getenv('GREMLIN_SSL', 'false').lower() == 'true'
     
     # CORS settings
     CORS_ORIGINS = os.getenv('CORS_ORIGINS', 'http://localhost:3000,http://localhost:5173').split(',')

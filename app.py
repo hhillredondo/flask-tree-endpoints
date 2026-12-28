@@ -22,6 +22,8 @@ from editor_lock.handlers import (
     release_lock,
 )
 from editor_lock.middleware import require_editor_lock
+from graph_store.persistence import init_app as init_graph_persistence
+from graph_store.persistence import persists_graph
 from gremlin_connection import create_gremlin_connection
 from members.delete_member import delete_member_query
 from members.get_member import (
@@ -62,6 +64,7 @@ CORS(app, origins=app.config['CORS_ORIGINS'], supports_credentials=True)
 
 # Initialize Gremlin connection
 g = create_gremlin_connection()
+init_graph_persistence(app, g)
 
 
 @app.route("/", methods=["GET"])
@@ -69,8 +72,7 @@ def health_check():
     """Health check endpoint - no authentication required.
 
     Deliberately terse: this route is public, so failures are logged server-side
-    rather than returned. Echoing the exception and the Gremlin/Neptune endpoint
-    handed the cluster address to any anonymous caller.
+    rather than returned, so anonymous callers learn nothing about the backend.
     """
     try:
         g.V().limit(1).toList()
@@ -96,6 +98,7 @@ def get_current_user():
 
 
 @app.route("/account", methods=["DELETE"])
+@persists_graph
 @auth_required
 def delete_current_account():
     """Delete the current user's account and owned trees."""
@@ -136,6 +139,7 @@ def get_owned_trees():
 
 
 @app.route("/trees", methods=["POST"])
+@persists_graph
 @auth_required
 def create_new_tree():
     """Create first member in a new tree (returns partition_key)"""
@@ -151,6 +155,7 @@ def create_new_tree():
 
 # Owner-only destructive op: delete entire tree by partition
 @app.route("/trees", methods=["DELETE"])
+@persists_graph
 @auth_required
 @require_partition
 @require_role(required_roles=[ROLE_OWNER])
@@ -193,6 +198,7 @@ def get_metrics():
 
 # Partitioned Endpoints (require partition_key in header)
 @app.route("/member", methods=["GET", "PUT", "DELETE"])
+@persists_graph
 @auth_required
 @require_partition
 @require_role()
@@ -216,6 +222,7 @@ def member():
 
 
 @app.route("/member/pic", methods=["POST"])
+@persists_graph
 @auth_required
 @require_partition
 @require_role()
@@ -226,6 +233,7 @@ def upload_member_pic_route():
 
 
 @app.route("/member/photos", methods=["POST"])
+@persists_graph
 @auth_required
 @require_partition
 @require_role()
@@ -254,6 +262,7 @@ def get_member_photo_urls_route():
 
 
 @app.route("/member/documents", methods=["POST"])
+@persists_graph
 @auth_required
 @require_partition
 @require_role()
@@ -299,6 +308,7 @@ def get_direct_relations():
 
 
 @app.route("/child", methods=["POST"])
+@persists_graph
 @auth_required
 @require_partition
 @require_role()
@@ -313,6 +323,7 @@ def child():
 
 
 @app.route("/parent", methods=["POST"])
+@persists_graph
 @auth_required
 @require_partition
 @require_role()
@@ -327,6 +338,7 @@ def parent():
 
 
 @app.route("/spouse", methods=["POST", "PUT"])
+@persists_graph
 @auth_required
 @require_partition
 @require_role()

@@ -20,5 +20,3 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Gremlin global shadows Flask's request-scoped `g` import — intentional.
 "app.py" = ["F811"]
-# Lambda factory for SigV4 transport; a `def` here is awkward.
-"gremlin_connection.py" = ["E731"]

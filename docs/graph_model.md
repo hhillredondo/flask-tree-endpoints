@@ -1,12 +1,12 @@
-# Neptune Graph Data Model
+# Graph Data Model
 
 ## Overview
 
-Amazon Neptune is a schema-free graph database - there is no way to enforce a
+The graph (Gremlin Server, TinkerGraph) is schema-free - there is no way to enforce a
 schema at the database level. The "schema" described here is the implicit
 contract enforced by the Flask API's validation layer.
 
-All graph data lives in a single Neptune cluster and is logically partitioned
+All graph data lives in a single in-memory graph and is logically partitioned
 per tree using the internal `_partitionKey` vertex/edge property (format:
 `<userId>_<treeId>`).
 
@@ -20,7 +20,7 @@ Only one vertex label exists: **`_Member`**.
 
 | Property | Type | Required | Mutable | Constraints |
 |---|---|---|---|---|
-| `id` | string | auto-generated | no | Assigned by Neptune |
+| `id` | string (UUID) | auto-generated | no | Assigned by the graph server |
 | `name` | string | yes | yes | Max 50 chars; alphabetic, spaces, hyphens and apostrophes only (`^([a-zA-Z\s'-]+)?$`) |
 | `surname` | string | yes | yes | Same rules as `name` |
 | `gender` | string | yes | no | `"male"` or `"female"` |
@@ -112,7 +112,7 @@ Represents a marriage between two members.
 ## Tree Model Validation Rules
 
 The API enforces the following biological and legal plausibility rules.
-All validations are applied **before** any write is committed to Neptune.
+All validations are applied **before** any write is committed to the graph.
 
 ### Lifespan & dates
 

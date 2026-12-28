@@ -1,8 +1,10 @@
 # Trees API
 
-The backend for the family tree app. It stores the tree itself as a graph in
-Amazon Neptune, so questions like "who are this person's grandchildren" are a
-traversal rather than a pile of joins. Everything else lives in DynamoDB: who can
+The backend for the family tree app. It stores the tree itself as a graph in a
+Gremlin Server running next to the API, so questions like "who are this person's
+grandchildren" are a traversal rather than a pile of joins. The graph is held in
+memory and every change is saved to S3, one file per tree, before the API answers
+(see `docs/architecture.md`). Everything else lives in DynamoDB: who can
 see which tree, and the editor lock that stops two people editing the same tree
 at once.
 
@@ -15,12 +17,16 @@ The frontend that talks to this lives in the `trees-amplify` repo.
 ## Running it locally
 
 You need Python 3.11 or newer, and a Gremlin server on port 8182 if you want the
-graph endpoints to do anything. The quickest way to get one is the TinkerPop
-container:
+graph endpoints to do anything. Run the same sidecar image production uses (it
+listens on 127.0.0.1 only, hence the host network):
 
 ```bash
-docker run --rm -p 8182:8182 tinkerpop/gremlin-server
+docker build -t flask-tree-gremlin:local gremlin
+docker run --rm --network host flask-tree-gremlin:local
 ```
+
+Locally nothing is saved: with `GRAPH_SNAPSHOT_BUCKET` unset the graph lives only
+as long as that container.
 
 Then set up the app:
 
@@ -51,4 +57,12 @@ Run from the repository root, so imports like `config` resolve:
 
 ```bash
 pytest
+```
+
+The integration tests run the API against the real sidecar image, so they need
+Docker:
+
+```bash
+docker build -t flask-tree-gremlin:local gremlin
+GREMLIN_IT=1 pytest tests/integration
 ```
