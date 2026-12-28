@@ -387,7 +387,8 @@ export class TreesComputeStack extends cdk.Stack {
       launchType: 'FARGATE',
       platformVersion: 'LATEST',
       schedulingStrategy: 'REPLICA',
-      availabilityZoneRebalancing: 'ENABLED',
+      // ECS rejects rebalancing with maximumPercent 100, and a single task has nothing to rebalance.
+      availabilityZoneRebalancing: 'DISABLED',
       deploymentController: { type: 'ECS' },
       deploymentConfiguration: {
         strategy: 'ROLLING',
