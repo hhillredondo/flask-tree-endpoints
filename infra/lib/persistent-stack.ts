@@ -86,8 +86,13 @@ export class TreesPersistentStack extends cdk.Stack {
           Principal: { Federated: `arn:aws:iam::${this.account}:oidc-provider/token.actions.githubusercontent.com` },
           Action: 'sts:AssumeRoleWithWebIdentity',
           Condition: {
-            StringEquals: { 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com' },
-            StringLike: { 'token.actions.githubusercontent.com:sub': 'repo:AlphaAnimal/flask-tree-endpoints:ref:refs/heads/main' },
+            // GitHub's immutable subject (owner@id/repo@id) survives repo renames and transfers.
+            // Only main may deploy.
+            StringEquals: {
+              'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
+              'token.actions.githubusercontent.com:sub':
+                'repo:hhillredondo@57966292/flask-tree-endpoints@749136612:ref:refs/heads/main',
+            },
           },
         }],
       },

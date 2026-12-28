@@ -14,8 +14,6 @@ jobs:
       AWS_REGION: ${{ secrets.AWS_REGION }}
       AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
       ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY }}
-      ECS_CLUSTER: ${{ secrets.ECS_CLUSTER }}
-      ECS_SERVICE: ${{ secrets.ECS_SERVICE }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -57,10 +55,14 @@ jobs:
           docker build -t "${IMAGE_URI}:latest" gremlin
           docker push "${IMAGE_URI}:latest"
 
+      # Both environments run :latest, so restart both. A service at 0 tasks stays at 0.
       - name: Force new deployment
         run: |
-          aws ecs update-service \
-            --cluster "${ECS_CLUSTER}" \
-            --service "${ECS_SERVICE}" \
-            --force-new-deployment
+          for env in prod dev; do
+            aws ecs update-service \
+              --cluster "trees-api-${env}" \
+              --service "trees-api-svc-${env}" \
+              --force-new-deployment \
+              --query 'service.[serviceName,desiredCount]' --output text
+          done
 
